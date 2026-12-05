@@ -1,0 +1,24 @@
+# Copy to .dev.vars for `npm run dev`. Never commit .dev.vars. In production, set each secret with
+# `wrangler secret put NAME` — never in wrangler.jsonc.
+
+# Dedicated development Supabase project. The service role key stays inside the Worker.
+SUPABASE_URL=https://your-development-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=
+
+# Dedicated Clerk development instance (Google sign-in, invite-only).
+CLERK_PUBLISHABLE_KEY=
+CLERK_SECRET_KEY=
+CLERK_ISSUER=https://your-instance.clerk.accounts.dev
+BROWSER_AUTH_ORIGIN=http://localhost:8787
+
+FOUNDER_CEO_EMAIL=
+FOUNDER_CTO_EMAIL=
+FOUNDER_CFO_EMAIL=
+FOUNDER_COO_EMAIL=
+FOUNDER_CMO_EMAIL=
+
+# Public website (ascelstack.com). Exact origins allowed to call /public/v1 from a browser.
+SITE_ORIGINS=http://localhost:3000
+# Cloudflare Turnstile secret for the enquiry form. This is Cloudflare's documented always-pass test secret;
+# use a real secret in production.
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA

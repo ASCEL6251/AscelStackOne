@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ascelstack-one-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["nodejs_compat"],
+  // No public workers.dev address. Routes (api.ascelstack.com) are added only when a release is approved.
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "triggers": { "crons": ["17 * * * *"] },
+  "ratelimits": [
+    { "name": "DESKTOP_RATE_LIMIT", "namespace_id": "63021", "simple": { "limit": 120, "period": 60 } },
+    { "name": "API_RATE_LIMIT", "namespace_id": "63022", "simple": { "limit": 600, "period": 60 } },
+    { "name": "PUBLIC_RATE_LIMIT", "namespace_id": "63023", "simple": { "limit": 60, "period": 60 } }
+  ]
+}
