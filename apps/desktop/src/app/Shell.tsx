@@ -2,7 +2,7 @@ import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState,
 import { previewEnabled } from './flags';
 import { isTauri } from '@tauri-apps/api/core';
 import {
-  ArrowLeft, ArrowRight, Bell, Check, ChevronDown, ChevronRight, CircleUser, Cloud, CloudOff, Command, CornerDownLeft, FilePlus2,
+  ArrowLeft, ArrowRight, Bell, Check, ChevronDown, ChevronRight, CircleUser, Cloud, CloudOff, Command, CornerDownLeft, Eye, FilePlus2,
   FlaskConical, LockKeyhole, LogOut, Minus, PanelLeft, Pin, PinOff, Plus, Search, Settings, Square, UserPlus, X,
 } from 'lucide-react';
 import { byKey, canAccess, groups, homeFor, modules, type Module } from './modules';
@@ -72,14 +72,19 @@ function Sidebar() {
     return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
   }, [s]);
 
-  const item = (m: Module, ownRole?: boolean) => <button key={m.key} className={cx('nav-item', route.page === m.key && 'active')} onClick={() => go(m.key)}
-    aria-current={route.page === m.key ? 'page' : undefined} title={collapsed ? m.label : undefined}
+  const item = (m: Module, ownRole?: boolean) => {
+    const founderDash = m.group === 'Founder dashboards';
+    const readOnly = founderDash && !ownRole;
+    return <button key={m.key} className={cx('nav-item', route.page === m.key && 'active', ownRole && 'own-dash')} onClick={() => go(m.key)}
+    aria-current={route.page === m.key ? 'page' : undefined} title={collapsed ? m.label + (ownRole ? ' — your dashboard' : readOnly ? ' — read-only' : '') : readOnly ? 'Read-only — another founder’s dashboard' : ownRole ? 'Your dashboard' : undefined}
     onContextMenu={(e) => { e.preventDefault(); s.togglePin(m.key); toast(s.pinned.includes(m.key) ? `Unpinned ${m.label}` : `Pinned ${m.label}`); }}>
     <m.icon size={15} strokeWidth={1.9} />
     {!collapsed && <span className="nav-label">{m.group === 'Founder dashboards' ? m.label + ' dashboard' : m.label}</span>}
     {!collapsed && ownRole && <span className="you-tag">You</span>}
+    {!collapsed && readOnly && <Eye size={12} className="ro-lock" aria-label="Read-only" />}
     {!collapsed && s.sidebarCounts && m.count ? <span className="nav-count">{m.count}</span> : null}
   </button>;
+  };
 
   return <aside className={cx('sidebar', collapsed && 'collapsed')} style={{ width: collapsed ? 52 : s.sidebarWidth }} aria-label="Main navigation">
     <div className="sb-head">
@@ -122,7 +127,7 @@ function Sidebar() {
         return <div className="nav-group" key={g}>
           {!collapsed && s.sidebarGroups && <button className="group-label" onClick={() => setClosed(isClosed ? closed.filter((x) => x !== g) : [...closed, g])} aria-expanded={!isClosed}>
             {g}<ChevronDown size={11} className={isClosed ? 'rot' : ''} /></button>}
-          {(!isClosed || collapsed) && items.map((m) => item(m, m.key === member.role.toLowerCase()))}
+          {(!isClosed || collapsed) && items.map((m) => item(m, m.group === 'Founder dashboards' && m.key === member.role.toLowerCase()))}
         </div>;
       })}
     </nav>

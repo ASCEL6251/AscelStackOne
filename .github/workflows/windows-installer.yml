@@ -1,0 +1,54 @@
+name: Windows installer
+
+# Builds the AscelStack One Windows installers (NSIS setup .exe and .msi) on demand.
+# The repository uses SHA-256 object format, which actions/checkout cannot fetch,
+# so the source is downloaded as a tarball of the exact commit instead.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      ASCELSTACK_API_ORIGIN: https://api.ascelstack.com
+    steps:
+      - name: Download source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/tarball/${{ github.sha }}" > source.tgz
+          mkdir source
+          tar xzf source.tgz -C source --strip-components=1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: ilammy/setup-nasm@v1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: source/apps/desktop/src-tauri -> target
+
+      - name: Install dependencies
+        working-directory: source/apps/desktop
+        run: npm ci
+
+      - name: Build installers
+        working-directory: source/apps/desktop
+        run: npm run tauri -- build --bundles nsis,msi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AscelStack-One-Windows
+          if-no-files-found: error
+          path: |
+            source/apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            source/apps/desktop/src-tauri/target/release/bundle/msi/*.msi

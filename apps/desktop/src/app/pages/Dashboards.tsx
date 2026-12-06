@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { createContext, useContext, useMemo, useState } from 'react';
 import {
   AlertTriangle, ArrowUpRight, BadgeIndianRupee, Briefcase, CalendarClock, CheckCheck, Clock, Contact, Download, FilePlus2, GitBranch,
-  LogIn, Megaphone, Rocket, Server, Target, TrendingUp, Users, Wallet,
+  Eye, LogIn, Megaphone, Rocket, Server, Target, TrendingUp, UserRoundCheck, Users, Wallet,
 } from 'lucide-react';
 import { Bars, Donut, Spark, TrendChart } from '../charts';
 import {
@@ -24,10 +24,24 @@ const pipelineValue = leads.filter((l) => l.stage !== 'Lost' && l.stage !== 'Con
 const outstanding = invoices.reduce((a, i) => a + (i.amount - i.paid), 0);
 const pendingApprovals = approvalsSeed.filter((a) => a.status === 'Pending');
 
+/** Founder dashboards: each founder owns one (their role); the others are view-only for them. */
+const founderRoles = ['CEO', 'CTO', 'CFO', 'COO', 'CMO'] as const;
+type FounderRole = (typeof founderRoles)[number];
+const ReadOnly = createContext(false);
+const useReadOnly = () => useContext(ReadOnly);
+
+function DashScope({ role }: { role: FounderRole }) {
+  const me = useMember();
+  return me.role === role
+    ? <div className="dash-scope own" role="note"><UserRoundCheck size={16} /><span><b>Your dashboard.</b> You are the {role} in AscelStack One — this view is assigned to you.</span></div>
+    : <div className="dash-scope ro" role="note"><Eye size={16} /><span><b>Read-only.</b> This is the {role}’s dashboard. You can view and export it; only the {role} works from it.</span></div>;
+}
+
 function ApprovalsMini() {
   const go = useNav((s) => s.go);
-  return <Card title="Pending approvals" subtitle={`${pendingApprovals.length} waiting on founders`} actions={<Button size="sm" variant="ghost" onClick={() => go('approvals')}>Open center <ArrowUpRight size={12} /></Button>} flush>
-    <ul className="list">{pendingApprovals.slice(0, 4).map((a) => <li key={a.id} className="list-row clickable" onClick={() => go('approvals', a.id)}>
+  const ro = useReadOnly();
+  return <Card title="Pending approvals" subtitle={`${pendingApprovals.length} waiting on founders`} actions={ro ? undefined : <Button size="sm" variant="ghost" onClick={() => go('approvals')}>Open center <ArrowUpRight size={12} /></Button>} flush>
+    <ul className="list">{pendingApprovals.slice(0, 4).map((a) => <li key={a.id} className={ro ? 'list-row' : 'list-row clickable'} onClick={ro ? undefined : () => go('approvals', a.id)}>
       <span className="list-main"><b>{a.title}</b><small>{a.type} · {a.requester}</small></span>
       {a.amount !== undefined && <span className="num">{money(a.amount)}</span>}
       <Badge tone="amber">{a.approvals.length}/{a.required}</Badge>
@@ -163,15 +177,26 @@ function PreviewCompanyOverview() {
 }
 
 /* ───────────────────────── Founder dashboards ───────────────────────── */
-function FounderHeader({ role, title, sub }: { role: string; title: string; sub: string }) {
+function FounderHeader({ role, title, sub }: { role: FounderRole; title: string; sub: string }) {
   const me = useMember();
-  return <PageHeader eyebrow={`${role} DASHBOARD${me.role === role ? ' · YOURS' : ''}`} title={title} subtitle={sub}
-    actions={<Button icon={Download} onClick={() => toast(`${role} report exported`)}>Export</Button>} />;
+  const mine = me.role === role;
+  return <>
+    <PageHeader eyebrow={`${role} DASHBOARD${mine ? ' · YOURS' : ' · READ-ONLY'}`} title={title} subtitle={sub}
+      actions={<Button icon={Download} onClick={() => toast(`${role} report exported`)}>Export</Button>} />
+    <DashScope role={role} />
+  </>;
+}
+
+/** Wraps a founder dashboard: other founders' dashboards render read-only (no navigation into actions). */
+function FounderPage({ role, children }: { role: FounderRole; children: React.ReactNode }) {
+  const me = useMember();
+  const ro = me.role !== role;
+  return <ReadOnly.Provider value={ro}><div className={ro ? 'page read-only' : 'page'}>{children}</div></ReadOnly.Provider>;
 }
 
 function PreviewCeoDashboard() {
   const go = useNav((s) => s.go);
-  return <div className="page">
+  return <FounderPage role="CEO">
     <FounderHeader role="CEO" title="Company performance" sub="Strategy, targets, decisions and acquisition" />
     <div className="kpis">
       <Kpi icon={TrendingUp} label="Revenue vs target" value="92%" delta={4} hint="FY to date" />
@@ -203,12 +228,12 @@ function PreviewCeoDashboard() {
         { key: 'k', header: 'Key metric', render: (r) => r.kpi }, { key: 's', header: 'Status', render: (r) => <Badge>{r.status}</Badge> }, { key: 'n', header: 'Note', render: (r) => <span className="muted">{r.note}</span> },
       ]} />
     </Card>
-  </div>;
+  </FounderPage>;
 }
 
 function PreviewCtoDashboard() {
   const techSpend = expenses.filter((e) => ['Infrastructure', 'Software', 'Hardware'].includes(e.category));
-  return <div className="page">
+  return <FounderPage role="CTO">
     <FounderHeader role="CTO" title="Technology" sub="Delivery, infrastructure, repositories and engineering team" />
     <div className="kpis">
       <Kpi icon={Rocket} label="Deploys this week" value="14" delta={8} />
@@ -232,13 +257,13 @@ function PreviewCtoDashboard() {
       <Card title="Engineering team" flush><ul className="list">{staff.filter((s) => s.department === 'Engineering').map((s) => <li key={s.id} className="list-row"><Avatar name={s.name} /><span className="list-main"><b>{s.name}</b><small>{s.designation}</small></span><span className="muted">{tasks.filter((t) => t.assignee === s.name && t.status !== 'Done').length} open</span></li>)}</ul></Card>
       <Card title="Infrastructure"><div className="meters">{[['Supabase DB', 38], ['R2 storage', 12], ['Worker requests', 21], ['Build minutes', 64]].map(([n, v]) => <div key={String(n)}><div className="row between"><span>{n}</span><span className="muted num">{v}%</span></div><Progress value={Number(v)} tone={Number(v) > 60 ? 'amber' : 'accent'} /></div>)}</div></Card>
     </div>
-  </div>;
+  </FounderPage>;
 }
 
 function PreviewCfoDashboard() {
   const go = useNav((s) => s.go);
   const cash = revenueSeries.map((r) => ({ month: r.month, inflow: r.revenue, outflow: r.expenses }));
-  return <div className="page">
+  return <FounderPage role="CFO">
     <FounderHeader role="CFO" title="Finance" sub="Income, cash flow, receivables, payroll and approvals" />
     <div className="kpis">
       <Kpi icon={BadgeIndianRupee} label="Income (Dec MTD)" value={moneyShort(1_086_000_00 / 2)} delta={6} />
@@ -258,11 +283,11 @@ function PreviewCfoDashboard() {
       <ApprovalsMini />
     </div>
     <div className="row gap-8"><Button icon={Download} onClick={() => toast('P&L exported as PDF')}>P&L · PDF</Button><Button icon={Download} onClick={() => toast('Ledger exported as Excel (formula-safe)')}>Ledger · Excel</Button><Button icon={Download} onClick={() => toast('GST summary exported')}>GST summary</Button></div>
-  </div>;
+  </FounderPage>;
 }
 
 function PreviewCooDashboard() {
-  return <div className="page">
+  return <FounderPage role="COO">
     <FounderHeader role="COO" title="Operations" sub="Delivery, productivity, onboarding and operational KPIs" />
     <div className="kpis">
       <Kpi label="On-time delivery" value="87%" delta={5} />
@@ -278,12 +303,12 @@ function PreviewCooDashboard() {
       <Card title="Customer onboarding" flush><ul className="list">{[['Lotus Wellness Spa', 'WhatsApp templates pending', 40], ['Pinnacle Realty', 'Kick-off scheduled 09 Dec', 10], ['Sunrise Dental Clinic', 'Completed', 100]].map(([c, s, p]) => <li key={String(c)} className="list-row"><span className="list-main"><b>{c}</b><small>{s}</small></span><Progress value={Number(p)} /></li>)}</ul></Card>
       <Card title="Daily operations report · 05 Dec" flush><ul className="list">{[['Check-ins', '8 of 9 staff · 1 on leave'], ['Follow-ups due', '6 today · 2 overdue'], ['Projects at risk', 'Apex SEO — Q4 sprint'], ['Support tickets', '3 open · median 2h response'], ['Market research', 'Bengaluru restaurant survey 64% complete']].map(([k, v]) => <li key={k} className="list-row"><span className="list-main"><b>{k}</b><small>{v}</small></span></li>)}</ul></Card>
     </div>
-  </div>;
+  </FounderPage>;
 }
 
 function PreviewCmoDashboard() {
   const go = useNav((s) => s.go);
-  return <div className="page">
+  return <FounderPage role="CMO">
     <FounderHeader role="CMO" title="Marketing" sub="Campaigns, organic growth, content and conversion" />
     <div className="kpis">
       <Kpi icon={Megaphone} label="Marketing leads (30d)" value="177" delta={18} />
@@ -303,7 +328,7 @@ function PreviewCmoDashboard() {
       ]} /></Card>
       <Card title="Content calendar" flush><ul className="list">{contentCalendar.map((c) => <li key={c.title} className="list-row"><span className="time-chip">{c.day}</span><span className="list-main"><b>{c.title}</b><small>{c.channel} · {c.owner}</small></span><Badge>{c.status}</Badge></li>)}</ul></Card>
     </div>
-  </div>;
+  </FounderPage>;
 }
 
 /* ───────────────────────── Staff workspace ───────────────────────── */
@@ -371,11 +396,17 @@ function LiveDashboard({ focus }: { focus: Focus }) {
   const tasks = useRecords<{ id: string; rev?: number; title: string; project: string; status: string; assignee: string; due: string }>('tasks', []);
   const [eyebrow, title] = headings[focus];
   const personal = focus === 'executive' || focus === 'staff';
-  const header = <PageHeader eyebrow={eyebrow} title={personal ? `${greet()}, ${me.name.split(' ')[0]}` : title}
-    subtitle={personal ? title : 'Live workspace data'}
-    actions={<><Button onClick={() => { void reload(); void approvals.reload(); void tasks.reload(); }}>Refresh</Button><Button icon={FilePlus2} variant="primary" onClick={() => go('quote-builder')}>New quotation</Button></>} />;
-  if (loading && !data) return <div className="page">{header}<Card><Skeleton /></Card></div>;
-  if (error || !data) return <div className="page">{header}<Card><EmptyState title="The dashboard could not load" body={error ?? undefined} action={<Button onClick={() => void reload()}>Try again</Button>} /></Card></div>;
+  const founderFocus = (founderRoles as readonly string[]).includes(focus) ? focus as FounderRole : null;
+  const ro = !!founderFocus && me.role !== founderFocus;
+  const header = <>
+    <PageHeader eyebrow={founderFocus ? `${eyebrow} · ${ro ? 'READ-ONLY' : 'YOURS'}` : eyebrow} title={personal ? `${greet()}, ${me.name.split(' ')[0]}` : title}
+      subtitle={personal ? title : 'Live workspace data'}
+      actions={<><Button onClick={() => { void reload(); void approvals.reload(); void tasks.reload(); }}>Refresh</Button>{!ro && <Button icon={FilePlus2} variant="primary" onClick={() => go('quote-builder')}>New quotation</Button>}</>} />
+    {founderFocus && <DashScope role={founderFocus} />}
+  </>;
+  const pageClass = ro ? 'page read-only' : 'page';
+  if (loading && !data) return <div className={pageClass}>{header}<Card><Skeleton /></Card></div>;
+  if (error || !data) return <div className={pageClass}>{header}<Card><EmptyState title="The dashboard could not load" body={error ?? undefined} action={<Button onClick={() => void reload()}>Try again</Button>} /></Card></div>;
 
   const { leads: l, finance: f, projects: p, tasks: t } = data;
   const months = f?.months.map((m) => ({ month: m.month, revenue: m.revenue, invoiced: m.invoiced, expenses: m.expenses })) ?? [];
@@ -388,7 +419,7 @@ function LiveDashboard({ focus }: { focus: Focus }) {
   const showFinance = f && ['executive', 'company', 'CEO', 'CFO'].includes(focus);
   const showLeads = l && focus !== 'CTO';
 
-  return <div className="page">
+  return <div className={pageClass}>
     {header}
     <div className="kpis">
       {f && <Kpi icon={BadgeIndianRupee} label="Collected this month" value={moneyShort(f.collectedThisMonth)} />}
@@ -407,23 +438,23 @@ function LiveDashboard({ focus }: { focus: Focus }) {
         : <EmptyState title="No payments or expenses recorded yet" />}
     </Card>}
     <div className="grid g-2">
-      {showLeads && <Card title="Customer pipeline" subtitle="Leads per stage" actions={<Button size="sm" variant="ghost" onClick={() => go('crm')}>CRM <ArrowUpRight size={12} /></Button>}>
+      {showLeads && <Card title="Customer pipeline" subtitle="Leads per stage" actions={ro ? undefined : <Button size="sm" variant="ghost" onClick={() => go('crm')}>CRM <ArrowUpRight size={12} /></Button>}>
         {byStage.length ? <Bars data={byStage} x="stage" series={[{ key: 'count', label: 'Leads' }]} height={200} /> : <EmptyState title="No leads yet" />}
       </Card>}
       {showLeads && <Card title="Lead sources">{l.bySource.length ? <Donut data={l.bySource} /> : <EmptyState title="No leads yet" />}</Card>}
-      {p && <Card title="Projects by status" actions={<Button size="sm" variant="ghost" onClick={() => go('projects')}>Projects <ArrowUpRight size={12} /></Button>}>
+      {p && <Card title="Projects by status" actions={ro ? undefined : <Button size="sm" variant="ghost" onClick={() => go('projects')}>Projects <ArrowUpRight size={12} /></Button>}>
         {byStatus.length ? <Bars data={byStatus} x="status" series={[{ key: 'count', label: 'Projects' }]} height={200} /> : <EmptyState title="No projects yet" />}
       </Card>}
-      <Card title="Pending approvals" subtitle={`${pending.length} waiting`} flush actions={<Button size="sm" variant="ghost" onClick={() => go('approvals')}>Open center <ArrowUpRight size={12} /></Button>}>
-        {pending.length ? <ul className="list">{pending.slice(0, 5).map((a) => <li key={a.id} className="list-row clickable" onClick={() => go('approvals', a.id)}>
+      <Card title="Pending approvals" subtitle={`${pending.length} waiting`} flush actions={ro ? undefined : <Button size="sm" variant="ghost" onClick={() => go('approvals')}>Open center <ArrowUpRight size={12} /></Button>}>
+        {pending.length ? <ul className="list">{pending.slice(0, 5).map((a) => <li key={a.id} className={ro ? 'list-row' : 'list-row clickable'} onClick={ro ? undefined : () => go('approvals', a.id)}>
           <span className="list-main"><b>{a.title}</b><small>{a.type} · {a.requester}</small></span>
           {a.amount !== undefined && <span className="num">{money(a.amount)}</span>}
         </li>)}</ul> : <EmptyState title="Nothing waiting" />}
       </Card>
-      <Card title="My open tasks" flush actions={<Button size="sm" variant="ghost" onClick={() => go('kanban')}>Board</Button>}>
+      {!ro && <Card title="My open tasks" flush actions={<Button size="sm" variant="ghost" onClick={() => go('kanban')}>Board</Button>}>
         {myTasks.length ? <ul className="list">{myTasks.slice(0, 6).map((x) => <li key={x.id} className="list-row"><span className="list-main"><b>{x.title}</b><small>{x.project} · due {x.due === '—' ? '—' : fmtDate(x.due)}</small></span><Badge>{x.status}</Badge></li>)}</ul>
           : <EmptyState title="No open tasks assigned to you" />}
-      </Card>
+      </Card>}
     </div>
   </div>;
 }

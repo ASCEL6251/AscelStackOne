@@ -1,14 +1,18 @@
 import { useMemo, useState } from 'react';
-import { Columns3, FilePlus2, Filter, LayoutList, Lock, Mail, Pencil, Phone, Plus, Upload, UserPlus } from 'lucide-react';
+import { CalendarClock, CircleCheckBig, Columns3, Contact, FilePlus2, Filter, Gauge, LayoutList, Lock, Mail, Pencil, Phone, Plus, Sparkles, Upload, UserPlus } from 'lucide-react';
 import { customers as seedCustomers, leads as seedLeads, quotations as seedQuotations, services as seedServices, stages, staff, type Customer, type Lead, type Quotation, type Service, type Stage } from '../data';
 import { toPaise, useRecords } from '../workspace';
 import { fmtDate, money, moneyShort } from '../format';
 import { useMember } from '../session';
 import { isFounder, useNav } from '../store';
-import { Avatar, Badge, Button, Card, DataTable, Drawer, EmptyState, Field, Kpi, Modal, PageHeader, Props, SearchInput, Segmented, Select, Tabs, Toolbar, cx, toast } from '../ui';
+import { Avatar, Badge, Button, Card, DataTable, Drawer, EmptyState, Field, Kpi, Modal, PageHeader, Props, SearchInput, Segmented, Select, Skeleton, Tabs, Toolbar, cx, toast } from '../ui';
 
 /* ───────────────────────── CRM & leads ───────────────────────── */
 const allStages: Stage[] = [...stages, 'Lost'];
+/** Colour family per pipeline stage — tokens resolve per theme in app.css (.st-*). */
+const stageTone = (st: Stage) => st === 'Lost' ? 'st-lost' : st === 'New Lead' ? 'st-new' : ['Contacted', 'Interested'].includes(st) ? 'st-early'
+  : ['Meeting Scheduled', 'Quotation Sent'].includes(st) ? 'st-mid' : ['Negotiation', 'Agreement Signed'].includes(st) ? 'st-late' : 'st-won';
+const scoreClass = (n: number) => 'score ' + (n >= 75 ? 'hot' : n >= 55 ? 'warm' : 'cold');
 
 export function Crm({ param }: { param?: string }) {
   const me = useMember();
@@ -26,6 +30,7 @@ export function Crm({ param }: { param?: string }) {
   const [creating, setCreating] = useState(param === 'new');
   const [importing, setImporting] = useState(false);
   const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<Stage | null>(null);
 
   const filtered = rows.filter((l) =>
     (owner === 'All owners' || l.owner === owner) && (source === 'All sources' || l.source === source) &&
@@ -44,10 +49,22 @@ export function Crm({ param }: { param?: string }) {
     <PageHeader eyebrow="SALES" title={founder ? 'CRM & leads' : 'My leads'} subtitle={`${filtered.length} leads · ${moneyShort(filtered.filter((l) => l.stage !== 'Lost').reduce((a, l) => a + l.value, 0))} pipeline`}
       actions={<><Button icon={Upload} onClick={() => setImporting(true)}>Import CSV / Excel</Button><Button icon={UserPlus} variant="primary" onClick={() => setCreating(true)}>New lead</Button></>} />
     <div className="kpis compact">
-      <Kpi label="New this week" value={rows.filter((l) => l.created >= weekAgo).length} /><Kpi label="Follow-ups due" value={rows.filter((l) => l.nextFollowUp !== '—' && l.nextFollowUp <= today && !['Lost', 'Converted'].includes(l.stage)).length} /><Kpi label="Avg. lead score" value={Math.round(filtered.reduce((a, l) => a + l.score, 0) / Math.max(1, filtered.length))} /><Kpi label="Converted" value={rows.filter((l) => l.stage === 'Converted').length} />
+      <Kpi icon={Sparkles} label="New this week" value={rows.filter((l) => l.created >= weekAgo).length} hint="captured in 7 days" />
+      <Kpi icon={CalendarClock} label="Follow-ups due" value={rows.filter((l) => l.nextFollowUp !== '—' && l.nextFollowUp <= today && !['Lost', 'Converted'].includes(l.stage)).length} hint="today or overdue" />
+      <Kpi icon={Gauge} label="Avg. lead score" value={filtered.length ? Math.round(filtered.reduce((a, l) => a + l.score, 0) / filtered.length) : '—'} hint="out of 100" />
+      <Kpi icon={CircleCheckBig} label="Converted" value={rows.filter((l) => l.stage === 'Converted').length} hint={rows.length ? Math.round((rows.filter((l) => l.stage === 'Converted').length / rows.length) * 100) + '% of leads' : 'no leads yet'} />
     </div>
     {error && <p className="callout red">{error}</p>}
-    {loading && !rows.length && <p className="muted">Loading leads…</p>}
+    {loading && !rows.length && <Card><Skeleton /></Card>}
+    {!loading && !error && !rows.length ? <Card className="crm-empty">
+      <div>
+        <span className="empty-icon"><Contact size={20} /></span>
+        <h2>{founder ? 'Your pipeline is empty' : 'You have no leads yet'}</h2>
+        <p>Add leads one at a time or import a spreadsheet. Each lead moves through the stages on the right until it converts or is marked lost.</p>
+        <div className="row gap-8"><Button icon={UserPlus} variant="primary" onClick={() => setCreating(true)}>New lead</Button><Button icon={Upload} onClick={() => setImporting(true)}>Import CSV / Excel</Button></div>
+      </div>
+      <div className="stage-strip" aria-label="Pipeline stages">{allStages.map((st) => <span key={st} className={stageTone(st)}><i className="stage-dot" />{st}</span>)}</div>
+    </Card> : <>
     <Toolbar>
       <SearchInput value={q} onChange={setQ} placeholder="Search company, contact, phone…" />
       {founder && <Select value={owner} onChange={setOwner} options={owners} label="Owner" />}
@@ -56,31 +73,42 @@ export function Crm({ param }: { param?: string }) {
       <div className="spacer" />
       <Segmented options={[{ key: 'board', label: 'Board', icon: Columns3 }, { key: 'table', label: 'Table', icon: LayoutList }]} value={view} onChange={setView} label="View" />
     </Toolbar>
-    {view === 'board' ? <div className="board">
+    {view === 'board' ? <div className="board" role="list" aria-label="Lead pipeline">
       {allStages.map((st) => {
         const items = filtered.filter((l) => l.stage === st);
-        return <div key={st} className={cx('board-col', drag && 'droppable')} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag) move(drag, st); setDrag(null); }}>
-          <header><span className={'stage-dot s-' + allStages.indexOf(st)} />{st}<span className="muted">{items.length}</span><span className="col-sum">{moneyShort(items.reduce((a, l) => a + l.value, 0))}</span></header>
-          {items.map((l) => <article key={l.id} className="board-card" draggable onDragStart={() => setDrag(l.id)} onDragEnd={() => setDrag(null)} onClick={() => setOpen(l)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(l)}>
-            <b>{l.company}</b><small>{l.service}</small>
-            <div className="row between"><span className="num">{money(l.value)}</span><span className={'score ' + (l.score >= 75 ? 'hot' : l.score >= 55 ? 'warm' : 'cold')}>{l.score}</span></div>
-            <div className="row between"><Avatar name={l.owner} size={18} /><small className="muted">{l.nextFollowUp === '—' ? '' : 'Follow-up ' + fmtDate(l.nextFollowUp)}</small></div>
-          </article>)}
-          {!items.length && <p className="col-empty">Drop leads here</p>}
-        </div>;
+        return <section key={st} role="listitem" aria-label={`${st}, ${items.length} leads`} className={cx('board-col', stageTone(st), drag && over === st && 'drop-target')}
+          onDragOver={(e) => { e.preventDefault(); if (over !== st) setOver(st); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(null); }}
+          onDrop={() => { if (drag) void move(drag, st); setDrag(null); setOver(null); }}>
+          <header><i className="stage-dot" /><span className="col-name">{st}</span><span className="col-count">{items.length}</span><span className="col-sum">{moneyShort(items.reduce((a, l) => a + l.value, 0))}</span></header>
+          <div className="col-body">
+            {items.map((l) => {
+              const due = l.nextFollowUp !== '—' && !['Lost', 'Converted'].includes(l.stage) ? (l.nextFollowUp < today ? 'overdue' : l.nextFollowUp === today ? 'due' : '') : '';
+              return <article key={l.id} className={cx('board-card', drag === l.id && 'dragging')} draggable onDragStart={() => setDrag(l.id)} onDragEnd={() => { setDrag(null); setOver(null); }}
+                onClick={() => setOpen(l)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setOpen(l)}>
+                <div className="bc-top"><span className="bc-title"><b>{l.company}</b><small>{l.contact ? l.contact + ' · ' : ''}{l.service}</small></span><span className={scoreClass(l.score)} title="Lead score">{l.score}</span></div>
+                <span className="bc-value">{money(l.value)}</span>
+                <div className="bc-foot"><span className="row gap-6"><Avatar name={l.owner} size={18} /><small className="muted">{l.owner.split(' ')[0]}</small></span>
+                  {l.nextFollowUp !== '—' && <span className={cx('fu-chip', due)}><CalendarClock size={11} />{due === 'overdue' ? 'Overdue · ' : ''}{fmtDate(l.nextFollowUp)}</span>}</div>
+              </article>;
+            })}
+            {!items.length && <p className="col-empty">{drag ? 'Drop here' : 'No leads'}</p>}
+          </div>
+        </section>;
       })}
     </div> : <Card flush>
       <DataTable rows={filtered} onRowClick={setOpen} selected={open?.id} empty={<EmptyState title="No leads match" body="Clear filters or add a new lead." action={<Button onClick={() => { setQ(''); setOwner('All owners'); setSource('All sources'); }}>Clear filters</Button>} />} columns={[
         { key: 'c', header: 'Company', render: (l) => <span className="cell-main"><b>{l.company}</b><small>{l.contact} · {l.city}</small></span>, sort: (l) => l.company },
         { key: 'sv', header: 'Service', render: (l) => l.service },
         { key: 'st', header: 'Stage', render: (l) => <Badge>{l.stage}</Badge>, sort: (l) => allStages.indexOf(l.stage) },
-        { key: 'sc', header: 'Score', render: (l) => <span className={'score ' + (l.score >= 75 ? 'hot' : l.score >= 55 ? 'warm' : 'cold')}>{l.score}</span>, sort: (l) => l.score, align: 'center' },
+        { key: 'st2', header: '', render: (l) => <i className={cx('stage-dot', stageTone(l.stage))} />, width: 20 },
+        { key: 'sc', header: 'Score', render: (l) => <span className={scoreClass(l.score)}>{l.score}</span>, sort: (l) => l.score, align: 'center' },
         { key: 'v', header: 'Value', render: (l) => money(l.value), sort: (l) => l.value, align: 'right' },
         { key: 'src', header: 'Source', render: (l) => <span className="muted">{l.source}</span> },
         { key: 'o', header: 'Owner', render: (l) => <span className="row gap-6"><Avatar name={l.owner} size={18} />{l.owner.split(' ')[0]}</span> },
         { key: 'n', header: 'Next follow-up', render: (l) => l.nextFollowUp === '—' ? '—' : fmtDate(l.nextFollowUp), sort: (l) => l.nextFollowUp, align: 'right' },
       ]} />
     </Card>}
+    </>}
 
     <Drawer open={!!open} onClose={() => setOpen(undefined)} title={open?.company} actions={<Button size="sm" icon={FilePlus2} onClick={() => go('quote-builder', open?.id)}>Quote</Button>}>
       {open && <LeadDetail lead={open} onStage={(s) => void move(open.id, s)} />}
