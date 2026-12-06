@@ -18,8 +18,11 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["sync"] }
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 uuid = "1"
+tauri-plugin-dialog = "2"
+rust_xlsxwriter = "0.105.0"
+csv = "1.4.0"
 
 [features]
 local-workspace = []

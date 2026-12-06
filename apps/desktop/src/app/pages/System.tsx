@@ -10,6 +10,7 @@ import { byKey, canAccess, groups, modules } from '../modules';
 import { useIsLive, useMember, useSession } from '../session';
 import { defaultSettings, isFounder, useNav, useSettings, type Accent } from '../store';
 import { DevRoleSwitcher } from '../Shell';
+import { backupApi, keepOptions, nextBackupAt, runBackup, scheduleOptions, useBackup, type BackupEntry, type FolderStatus, type Schedule } from '../backup';
 import { useRecords, workspace, type AuditEntry, type Permission, type Scope } from '../workspace';
 import { Avatar, Badge, Button, Card, DataTable, EmptyState, ErrorState, Field, Kbd, Kpi, Modal, PageHeader, Progress, Props, Segmented, Select, Tabs, Toggle, cx, mod, toast } from '../ui';
 
@@ -179,10 +180,94 @@ export function SyncCenter() {
 export function Backup() {
   const live = useIsLive();
   if (!live) return <PreviewBackup />;
+  return <LiveBackup />;
+}
+
+const fmtBytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const fmtWhen = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never';
+
+function LiveBackup() {
+  const b = useBackup();
+  const [status, setStatus] = useState<FolderStatus | null>(null);
+  const [history, setHistory] = useState<BackupEntry[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const refresh = async (folder = b.folder) => {
+    if (!folder) { setStatus(null); setHistory([]); return; }
+    setLoading(true);
+    try {
+      const st = await backupApi.status(folder);
+      setStatus(st);
+      setHistory(st.exists ? await backupApi.list(folder) : []);
+    } catch (e) { toast(typeof e === 'string' ? e : 'Could not read the backup folder', 'err'); }
+    finally { setLoading(false); }
+  };
+  useEffect(() => { void refresh(); }, [b.folder, b.lastRunAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const connect = async () => {
+    try {
+      const folder = await backupApi.pick();
+      if (!folder) return;
+      b.set({ folder, lastError: null });
+      toast('Backup folder connected');
+    } catch (e) { toast(typeof e === 'string' ? e : 'Could not connect that folder', 'err'); }
+  };
+  const disconnect = () => { b.set({ folder: null, lastRunAt: null, lastError: null }); toast('Backup folder disconnected. Existing backups were left in place.'); };
+  const open = (name?: string) => b.folder && backupApi.open(b.folder, name).catch((e) => toast(typeof e === 'string' ? e : 'Could not open the folder', 'err'));
+  const setFormat = (key: 'xlsx' | 'csv' | 'txt', on: boolean) => {
+    const next = { ...b.formats, [key]: on };
+    if (!next.xlsx && !next.csv && !next.txt) { toast('Keep at least one format switched on', 'warn'); return; }
+    b.set({ formats: next });
+  };
+  const next = nextBackupAt();
+  const health = !b.folder ? null : !status ? 'Checking' : !status.exists ? 'Folder missing' : !status.writable ? 'Read-only' : b.lastError ? 'Last run failed' : 'Healthy';
+
   return <div className="page">
-    <PageHeader eyebrow="SYSTEM" title="Backup & storage" subtitle="Connected workspace" />
-    <Card title="Server backups"><p className="muted">Workspace data lives in the company Supabase database. Daily backups and point-in-time recovery are configured in the Supabase project (Database → Backups), and restores are run there by a founder with project access.</p></Card>
-    <Card><EmptyState icon={HardDrive} title="Desktop backup destinations aren’t connected yet" body="Google Drive, R2 and external-drive exports are planned. Nothing is copied off the server from this app today." /></Card>
+    <PageHeader eyebrow="SYSTEM" title="Backup & storage" subtitle="Save a copy of the workspace to a folder on this computer, an external drive or a synced folder — as Excel, CSV and text."
+      actions={b.folder ? <><Button icon={FolderOpen} onClick={() => open()}>Open folder</Button><Button variant="primary" icon={b.running ? RefreshCw : Play} disabled={b.running || status?.exists === false} onClick={() => void runBackup('manual')}>{b.running ? 'Backing up…' : 'Back up now'}</Button></>
+        : <Button variant="primary" icon={FolderOpen} onClick={connect}>Connect folder</Button>} />
+
+    {!b.folder ? <Card><EmptyState icon={HardDrive} title="Connect a backup folder" body="Choose any folder — on this Mac or PC, an external SSD, or a Google Drive / iCloud / OneDrive synced folder. AscelStack One creates an “AscelStack One Backups” folder inside it and saves every area you can access as an Excel workbook, CSV files and readable text files."
+      action={<Button variant="primary" icon={FolderOpen} onClick={connect}>Connect folder</Button>} /></Card> : <>
+      <div className="kpis compact">
+        <Kpi label="Status" value={health ?? '—'} />
+        <Kpi label="Last backup" value={fmtWhen(b.lastRunAt)} />
+        <Kpi label="Next automatic backup" value={next ? fmtWhen(next.toISOString()) : 'Manual only'} />
+        <Kpi label="Backups in folder" value={String(history.length)} />
+      </div>
+      {b.running && <p className="callout mt-8"><RefreshCw size={12} /> {b.progress ?? 'Working…'}</p>}
+      {b.lastError && !b.running && <p className="callout amber mt-8">Last backup failed: {b.lastError}</p>}
+      {status && !status.exists && <p className="callout amber mt-8">The folder can’t be found. Plug in the drive it’s on, or choose another folder.</p>}
+
+      <div className="grid g-2">
+        <Card title="Backup folder" actions={<Badge>{health ?? ''}</Badge>}>
+          <Props items={[['Location', <code key="f" className="muted" style={{ wordBreak: 'break-all' }}>{b.folder}/AscelStack One Backups</code>], ['Saved on', 'This device only']]} />
+          <div className="row gap-8 mt-8"><Button icon={FolderOpen} onClick={connect}>Change folder</Button><Button icon={RefreshCw} onClick={() => void refresh()} disabled={loading}>Refresh</Button><Button icon={CloudOff} onClick={disconnect}>Disconnect</Button></div>
+        </Card>
+        <Card title="What each backup contains">
+          <Toggle checked={b.formats.xlsx} onChange={(v) => setFormat('xlsx', v)} label="Excel workbook — one sheet per area, with a summary sheet" />
+          <Toggle checked={b.formats.csv} onChange={(v) => setFormat('csv', v)} label="CSV files — one per area, for any spreadsheet or database" />
+          <Toggle checked={b.formats.txt} onChange={(v) => setFormat('txt', v)} label="Text files — readable record-by-record copies" />
+          <p className="hint mt-8"><Info size={12} /> A manifest.json and README.txt describe every backup. Amounts are in rupees.</p>
+        </Card>
+        <Card title="Schedule">
+          <Field label="Automatic backups"><Select value={b.schedule} onChange={(v) => b.set({ schedule: v as Schedule })} options={scheduleOptions} /></Field>
+          <Field label="Keep"><Select value={String(b.keep)} onChange={(v) => b.set({ keep: Number(v) })} options={keepOptions} /></Field>
+          <p className="hint mt-8"><Info size={12} /> Automatic backups run while AscelStack One is open and signed in. Older backups beyond the limit are removed; nothing else in the folder is touched.</p>
+        </Card>
+        <Card title="Server backups"><p className="muted">The live workspace is stored in the company database, which keeps its own daily backups with point-in-time recovery. Folder backups are an extra copy you control, containing what your role can see.</p></Card>
+      </div>
+
+      <Card title="Backups in this folder" flush>{history.length === 0 ? <EmptyState icon={Database} title="No backups yet" body="Click Back up now to create the first one." /> :
+        <DataTable rows={history.map((h) => ({ ...h, id: h.name }))} columns={[
+          { key: 'n', header: 'Backup', render: (h) => <b>{fmtWhen(h.created_at)}</b> },
+          { key: 'm', header: 'By', render: (h) => h.member },
+          { key: 'r', header: 'Records', render: (h) => h.records.toLocaleString('en-IN'), align: 'right' },
+          { key: 'd', header: 'Areas', render: (h) => h.datasets, align: 'right' },
+          { key: 's', header: 'Size', render: (h) => fmtBytes(h.bytes), align: 'right' },
+          { key: 'o', header: '', render: (h) => <Button size="sm" icon={FolderOpen} onClick={() => open(h.name)}>Open</Button>, align: 'right' },
+        ]} />}</Card>
+    </>}
   </div>;
 }
 

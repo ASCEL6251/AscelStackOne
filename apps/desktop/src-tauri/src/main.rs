@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
 mod live;
 mod local;
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(live::Live::default())
         .manage(local::LocalStore::default())
         .invoke_handler(tauri::generate_handler![
@@ -26,6 +28,12 @@ fn main() {
             live::live_set_device,
             live::live_call,
             live::live_sign_out,
+            backup::backup_pick_folder,
+            backup::backup_folder_status,
+            backup::backup_write,
+            backup::backup_list,
+            backup::backup_prune,
+            backup::backup_open,
         ])
         .run(tauri::generate_context!())
         .expect("failed to launch AscelStack One");

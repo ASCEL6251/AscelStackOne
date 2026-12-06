@@ -9,6 +9,7 @@ import { byKey, canAccess, groups, homeFor, modules, type Module } from './modul
 import { isFounder, useNav, useSettings } from './store';
 import { useIsLive, useSession } from './session';
 import { useRecords, workspace } from './workspace';
+import { useScheduledBackups } from './backup';
 import { Avatar, Button, Kbd, Skeleton, Toasts, ErrorState, cx, isMac, mod, toast } from './ui';
 import { customers, leads, notificationsSeed, previewMembers, quotations, staff } from './data';
 
@@ -314,6 +315,7 @@ export function AppShell() {
   const { route, go, goBack, goForward, setPalette } = useNav();
   const settings = useSettings();
   const mainRef = useRef<HTMLElement>(null);
+  useScheduledBackups();
 
   // Initial landing page
   useEffect(() => {
